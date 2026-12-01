@@ -573,9 +573,7 @@ fi
         .
 )
 
-sha256sum \
-    "$RUN_DIR/metadata_archive.zip" \
-    > "$RUN_DIR/metadata_archive.zip.sha256"
+cd "$RUN_DIR" && sha256sum metadata_archive.zip > metadata_archive.zip.sha256
 
 #
 # Upload preservation copy
@@ -617,9 +615,7 @@ fi
         .
 )
 
-sha256sum \
-    "$RUN_DIR/metadata.zip" \
-    > "$RUN_DIR/metadata.zip.sha256"
+cd "$RUN_DIR" && sha256sum metadata.zip  > metadata.zip.sha256
 
 #
 # Final status
