@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project version="4">
   <component name="ChangeListManager">
-    <list default="true" id="47fb53be-496e-4a8e-9a84-ce75756a4d50" name="Changes" comment="" />
+    <list default="true" id="47fb53be-496e-4a8e-9a84-ce75756a4d50" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/scripts/build_collection_tree.py" beforeDir="false" afterPath="$PROJECT_DIR$/scripts/build_collection_tree.py" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -37,47 +40,47 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent">{
-  &quot;keyToString&quot;: {
-    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
-    &quot;Python.dump_db_tables.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main --burndown.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main --help.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main --run full.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main --run sample.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main --run.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main --status.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main dev-data.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main test-data.executor&quot;: &quot;Run&quot;,
-    &quot;Python.main.executor&quot;: &quot;Run&quot;,
-    &quot;Python.scratch.executor&quot;: &quot;Run&quot;,
-    &quot;Python.scratch_1.executor&quot;: &quot;Run&quot;,
-    &quot;Python.update_db_embargoes.executor&quot;: &quot;Run&quot;,
-    &quot;Python.update_db_item_types.executor&quot;: &quot;Run&quot;,
-    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
-    &quot;SHARE_PROJECT_CONFIGURATION_FILES&quot;: &quot;true&quot;,
-    &quot;SHELLCHECK.PATH&quot;: &quot;/home/mmiguez/.local/share/JetBrains/PyCharm2025.3/Shell Script/shellcheck&quot;,
-    &quot;Shell Script.run_migration.executor&quot;: &quot;Run&quot;,
-    &quot;ai.playground.ignore.import.keys.banner.in.settings&quot;: &quot;true&quot;,
-    &quot;git-widget-placeholder&quot;: &quot;main&quot;,
-    &quot;last_opened_file_path&quot;: &quot;/home/mmiguez/bin/figshare_db_map/assets/mappings&quot;,
-    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
-    &quot;run.code.analysis.last.selected.profile&quot;: &quot;aDefault&quot;,
-    &quot;settings.editor.selected.configurable&quot;: &quot;org.jetbrains.plugins.github.ui.GithubSettingsConfigurable&quot;,
-    &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
+    "Python.dump_db_tables.executor": "Run",
+    "Python.main --burndown.executor": "Run",
+    "Python.main --help.executor": "Run",
+    "Python.main --run full.executor": "Run",
+    "Python.main --run sample.executor": "Run",
+    "Python.main --run.executor": "Run",
+    "Python.main --status.executor": "Run",
+    "Python.main dev-data.executor": "Run",
+    "Python.main test-data.executor": "Run",
+    "Python.main.executor": "Run",
+    "Python.scratch.executor": "Run",
+    "Python.scratch_1.executor": "Run",
+    "Python.update_db_embargoes.executor": "Run",
+    "Python.update_db_item_types.executor": "Run",
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
+    "RunOnceActivity.git.unshallow": "true",
+    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
+    "SHARE_PROJECT_CONFIGURATION_FILES": "true",
+    "SHELLCHECK.PATH": "/home/mmiguez/.local/share/JetBrains/PyCharm2025.3/Shell Script/shellcheck",
+    "Shell Script.run_migration.executor": "Run",
+    "ai.playground.ignore.import.keys.banner.in.settings": "true",
+    "git-widget-placeholder": "main",
+    "last_opened_file_path": "/home/mmiguez/bin/figshare_db_map",
+    "nodejs_package_manager_path": "npm",
+    "run.code.analysis.last.selected.profile": "aDefault",
+    "settings.editor.selected.configurable": "org.jetbrains.plugins.github.ui.GithubSettingsConfigurable",
+    "vue.rearranger.settings.migration": "true"
   },
-  &quot;keyToStringList&quot;: {
-    &quot;DatabaseDriversLRU&quot;: [
-      &quot;sqlite&quot;
+  "keyToStringList": {
+    "DatabaseDriversLRU": [
+      "sqlite"
     ],
-    &quot;com.intellij.ide.scratch.ScratchImplUtil$2/New Scratch File&quot;: [
-      &quot;Python&quot;
+    "com.intellij.ide.scratch.ScratchImplUtil$2/New Scratch File": [
+      "Python"
     ]
   }
-}</component>
+}]]></component>
   <component name="RecentsManager">
     <key name="CopyFile.RECENT_KEYS">
       <recent name="$PROJECT_DIR$/assets/mappings" />
@@ -366,12 +369,12 @@
       <item itemvalue="Python.main --burndown" />
       <item itemvalue="Python.main --help" />
       <item itemvalue="Python.main --run full" />
+      <item itemvalue="Python.main --run sample" />
       <item itemvalue="Python.main --status" />
       <item itemvalue="Python.main test-data" />
       <item itemvalue="Python.scratch" />
       <item itemvalue="Python.update_db_embargoes" />
       <item itemvalue="Python.update_db_item_types" />
-      <item itemvalue="Python.main --run sample" />
       <item itemvalue="Shell Script.run_migration" />
     </list>
     <recent_temporary>
@@ -440,31 +443,9 @@
       <workItem from="1791823409949" duration="2544000" />
       <workItem from="1791904643482" duration="44131000" />
       <workItem from="1792498418983" duration="16433000" />
-      <workItem from="1793018647032" duration="5841000" />
-    </task>
-    <task id="LOCAL-00048" summary="audit scripts">
-      <option name="closed" value="true" />
-      <created>1787921032559</created>
-      <option name="number" value="00048" />
-      <option name="presentableId" value="LOCAL-00048" />
-      <option name="project" value="LOCAL" />
-      <updated>1787921032559</updated>
-    </task>
-    <task id="LOCAL-00049" summary="Updated license mapping. Name order explicitly preserved through order sequencing">
-      <option name="closed" value="true" />
-      <created>1788182302362</created>
-      <option name="number" value="00049" />
-      <option name="presentableId" value="LOCAL-00049" />
-      <option name="project" value="LOCAL" />
-      <updated>1788182302362</updated>
-    </task>
-    <task id="LOCAL-00050" summary="Adding PURLs to other identifiers">
-      <option name="closed" value="true" />
-      <created>1788182644962</created>
-      <option name="number" value="00050" />
-      <option name="presentableId" value="LOCAL-00050" />
-      <option name="project" value="LOCAL" />
-      <updated>1788182644962</updated>
+      <workItem from="1793018647032" duration="7355000" />
+      <workItem from="1795015370120" duration="44000" />
+      <workItem from="1796173561705" duration="2354000" />
     </task>
     <task id="LOCAL-00051" summary="trimming local path prefix from `source_collection`">
       <option name="closed" value="true" />
@@ -834,7 +815,31 @@
       <option name="project" value="LOCAL" />
       <updated>1793046148078</updated>
     </task>
-    <option name="localTasksCounter" value="97" />
+    <task id="LOCAL-00097" summary="deeper_duped_title_classifier.py">
+      <option name="closed" value="true" />
+      <created>1793046607845</created>
+      <option name="number" value="00097" />
+      <option name="presentableId" value="LOCAL-00097" />
+      <option name="project" value="LOCAL" />
+      <updated>1793046607845</updated>
+    </task>
+    <task id="LOCAL-00098" summary="down_deeper_duped_title_classifier.py">
+      <option name="closed" value="true" />
+      <created>1793046811004</created>
+      <option name="number" value="00098" />
+      <option name="presentableId" value="LOCAL-00098" />
+      <option name="project" value="LOCAL" />
+      <updated>1793046811004</updated>
+    </task>
+    <task id="LOCAL-00099" summary="bug fix for faulty csv header assumption">
+      <option name="closed" value="true" />
+      <created>1793049032413</created>
+      <option name="number" value="00099" />
+      <option name="presentableId" value="LOCAL-00099" />
+      <option name="project" value="LOCAL" />
+      <updated>1793049032413</updated>
+    </task>
+    <option name="localTasksCounter" value="100" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -860,9 +865,6 @@
   </component>
   <component name="VcsManagerConfiguration">
     <option name="CLEAR_INITIAL_COMMIT_MESSAGE" value="true" />
-    <MESSAGE value="stage group and collection CSVs for final mapping decision" />
-    <MESSAGE value="init auditing and removal of Islandora collection objects" />
-    <MESSAGE value="Islandora collections DB removal script" />
     <MESSAGE value="Islandora collection audit and removal complete" />
     <MESSAGE value="Islandora collection identification now driven by RELS_EXT datastreams" />
     <MESSAGE value="update process_metadata.sh" />
@@ -885,7 +887,10 @@
     <MESSAGE value="expanded asset filename matching, more detailed asset logging and post-run CSV summary" />
     <MESSAGE value="compound relationship analysis tool" />
     <MESSAGE value="script to classify duped titles" />
-    <option name="LAST_COMMIT_MESSAGE" value="script to classify duped titles" />
+    <MESSAGE value="deeper_duped_title_classifier.py" />
+    <MESSAGE value="down_deeper_duped_title_classifier.py" />
+    <MESSAGE value="bug fix for faulty csv header assumption" />
+    <option name="LAST_COMMIT_MESSAGE" value="bug fix for faulty csv header assumption" />
   </component>
   <component name="com.intellij.coverage.CoverageDataManagerImpl">
     <SUITE FILE_PATH="coverage/figshare_db_map$scratch_1.coverage" NAME="scratch_1 Coverage Results" MODIFIED="1784036775941" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$APPLICATION_CONFIG_DIR$/scratches" />

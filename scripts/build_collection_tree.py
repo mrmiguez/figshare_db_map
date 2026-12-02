@@ -1,37 +1,26 @@
 #!/usr/bin/env python3
 """
-build_collection_tree.py
+Build a human-parsable representation of the Islandora collection tree
+from Fedora RELS-EXT RDF.
 
-Reconstruct the Islandora collection hierarchy from Fedora RELS-EXT RDF
-and emit human-parsable artifacts describing the tree.
+Sources
+-------
+- Collection PID inventory : audits/fedora_collection_pids.txt
+- RELS-EXT RDF             : downloaded from S3 for each inventory PID
+- Object counts            : figshare.db (objects.source_collection)
 
-Inputs:
-    --run-dir     Path to a process_metadata.sh run directory.
-                  Expected to contain:
-                      audits/fedora_collection_pids.txt
-                      figshare.db
-    --output-dir  Where to write artifacts.
-                  Default: <run-dir>/collection_tree
-
-S3 inputs required via environment:
-    SRCBUCK   Source bucket (e.g. migration-ir-1014030)
-    PREFIX    Export prefix  (e.g. rrx-november)
-
-Outputs (in <output-dir>):
-    collection_tree.txt           ASCII box-drawing tree with counts
-    collection_tree.md            Nested markdown bullets
-    collection_edges.csv          child_pid, parent_pid
-    collection_summary.csv        pid, depth, direct, subtree, child_count
-    collection_multi_parent.csv   collections with >1 parent
-    collection_orphans.csv        root collections with 0 direct objects
-    collection_cycles.csv         (only if cycles detected)
-
-Design notes:
-    - RELS-EXT files are filtered after download so only files whose
-      rdf:about subject is a known collection PID are parsed.
-    - Tree walks are iterative to avoid Python recursion limits on
-      deep or wide graphs.
-    - Cycle detection runs before any subtree/depth computation.
+Outputs (under <run-dir>/collection_tree/)
+-----------------------------------------
+- collection_tree.txt          ASCII tree with direct and subtree counts
+- collection_tree.md           Markdown nested-bullet version
+- collection_edges.csv         child_pid, parent_pid for every edge
+- collection_summary.csv       flat per-collection table
+- collection_multi_parent.csv  collections with multiple distinct parents
+- collection_orphans.csv       roots with no direct objects
+- collection_unresolved.csv    inventory PIDs with no RELS-EXT located
+- collection_cycles.csv        cycles detected during tree construction
+                               (written only if cycles are found)
+- collection_rels_ext_fanout.csv  per-PID RELS-EXT file-copy counts
 """
 
 from __future__ import annotations
@@ -45,7 +34,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from collections import defaultdict, deque
+from collections import defaultdict
 from pathlib import Path
 
 
@@ -53,16 +42,15 @@ from pathlib import Path
 # Constants
 # ---------------------------------------------------------------------------
 
-RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-FEDORA_RELS_NS = "info:fedora/fedora-system:def/relations-external#"
-
-RDF_ABOUT = f"{{{RDF_NS}}}about"
-RDF_RESOURCE = f"{{{RDF_NS}}}resource"
-MEMBER_OF_TAG = f"{{{FEDORA_RELS_NS}}}isMemberOfCollection"
-
+RDF_ABOUT     = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}about"
+RDF_RESOURCE  = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}resource"
 FEDORA_PREFIX = "info:fedora/"
+MEMBER_OF_TAG = (
+    "{info:fedora/fedora-system:def/relations-external#}"
+    "isMemberOfCollection"
+)
 
-CHUNK_SIZE = 200
+PID_CHUNK = 200
 
 
 # ---------------------------------------------------------------------------
@@ -70,396 +58,469 @@ CHUNK_SIZE = 200
 # ---------------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Build a human-parsable representation of the Islandora "
+            "collection tree from RELS-EXT RDF."
+        ),
+    )
+
     parser.add_argument(
         "--run-dir",
+        type=Path,
         required=True,
-        type=Path,
-        help="Path to the process_metadata.sh run directory.",
+        help=(
+            "Metadata run directory "
+            "(e.g. /data/work/metadata_run_YYYYMMDDTHHMMSSZ)."
+        ),
     )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=None,
-        help="Where to write artifacts. Default: <run-dir>/collection_tree",
-    )
+
     parser.add_argument(
         "--collection-pids",
         type=Path,
         default=None,
-        help="Override path to collection PID list. "
-             "Default: <run-dir>/audits/fedora_collection_pids.txt",
+        help="Path to fedora_collection_pids.txt. "
+             "Defaults to <run-dir>/audits/fedora_collection_pids.txt.",
     )
+
     parser.add_argument(
         "--db",
         type=Path,
         default=None,
-        help="Override path to figshare.db. Default: <run-dir>/figshare.db",
+        help="Path to figshare.db. Defaults to <run-dir>/figshare.db.",
     )
+
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Output directory. Defaults to <run-dir>/collection_tree.",
+    )
+
+    parser.add_argument(
+        "--bucket",
+        default=os.environ.get("SRCBUCK", ""),
+        help="S3 bucket (defaults to $SRCBUCK).",
+    )
+
+    parser.add_argument(
+        "--prefix",
+        default=os.environ.get("PREFIX", ""),
+        help="S3 prefix within the bucket (defaults to $PREFIX).",
+    )
+
     parser.add_argument(
         "--keep-rels-ext",
         action="store_true",
-        help="Do not delete the staged RELS-EXT RDF after parsing.",
+        help="Preserve the staged RELS-EXT directory for inspection.",
     )
 
     args = parser.parse_args()
 
-    if args.output_dir is None:
-        args.output_dir = args.run_dir / "collection_tree"
     if args.collection_pids is None:
         args.collection_pids = args.run_dir / "audits" / "fedora_collection_pids.txt"
+
     if args.db is None:
         args.db = args.run_dir / "figshare.db"
+
+    if args.output_dir is None:
+        args.output_dir = args.run_dir / "collection_tree"
+
+    if not args.bucket:
+        parser.error(
+            "--bucket or $SRCBUCK must be set"
+        )
 
     return args
 
 
 # ---------------------------------------------------------------------------
-# Collection PID loading
+# Loading
 # ---------------------------------------------------------------------------
 
 def load_collection_pids(path: Path) -> list[str]:
-    """Return a sorted list of collection PIDs from fedora_collection_pids.txt."""
-    if not path.is_file():
-        raise FileNotFoundError(f"Collection PID file not found: {path}")
+    """Return a sorted list of collection PIDs from the inventory file."""
 
-    pids = set()
-    with path.open("r", encoding="utf-8") as fh:
-        for raw in fh:
-            pid = raw.strip()
-            if pid:
-                pids.add(pid)
+    if not path.exists():
+        raise FileNotFoundError(f"Collection PID inventory not found: {path}")
+
+    pids: set[str] = set()
+
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                pids.add(line)
 
     return sorted(pids)
 
 
 # ---------------------------------------------------------------------------
-# RELS-EXT download (chunked S3 copy by include pattern)
+# S3 download
 # ---------------------------------------------------------------------------
 
-def _pid_to_path_component(pid: str) -> str:
-    """Convert fsu:foo to fsu_foo (Islandora path convention)."""
-    return pid.replace(":", "_")
-
-
 def download_rels_ext(
-        collection_pids: list[str],
-        staging: Path,
-        srcbuck: str,
-        prefix: str,
+    bucket: str,
+    prefix: str,
+    collection_pids: list[str],
+    staging: Path,
 ) -> None:
-    """Stage RELS-EXT RDF for the given collection PIDs under `staging`.
+    """Download RELS-EXT RDF for each collection PID via chunked S3 copies.
 
-    Uses chunked `aws s3 cp --recursive --exclude '*' --include <pattern>`
-    to avoid command-line length limits.
+    The include glob catches RELS-EXT for every object whose PID starts with
+    a collection PID string — subject-level filtering happens later.
     """
-    staging.mkdir(parents=True, exist_ok=True)
 
-    source = f"s3://{srcbuck}"
+    source = f"s3://{bucket}"
     if prefix:
-        source = f"{source}/{prefix.strip('/')}"
+        source = f"{source}/{prefix.rstrip('/')}"
 
     print(f"    Source: {source}")
     print(f"    Collections to resolve: {len(collection_pids):,}")
     print(f"    Staging: {staging}")
 
-    total = len(collection_pids)
-    num_chunks = (total + CHUNK_SIZE - 1) // CHUNK_SIZE
+    total_chunks = (len(collection_pids) + PID_CHUNK - 1) // PID_CHUNK
 
-    for i in range(0, total, CHUNK_SIZE):
-        chunk = collection_pids[i:i + CHUNK_SIZE]
-        chunk_index = (i // CHUNK_SIZE) + 1
-        print(f"    Chunk {chunk_index}/{num_chunks} ({len(chunk)} PIDs)...")
+    for chunk_num in range(total_chunks):
+
+        chunk = collection_pids[
+            chunk_num * PID_CHUNK:(chunk_num + 1) * PID_CHUNK
+        ]
+
+        print(
+            f"    Chunk {chunk_num + 1}/{total_chunks} "
+            f"({len(chunk)} PIDs)..."
+        )
 
         cmd = [
             "aws", "s3", "cp",
-            source,
-            str(staging),
+            source, str(staging),
             "--recursive",
             "--exclude", "*",
-            "--only-show-errors",
         ]
-        for pid in chunk:
-            component = _pid_to_path_component(pid)
-            cmd.extend(["--include", f"*{component}*RELS-EXT*"])
 
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            sys.stderr.write(result.stdout)
-            sys.stderr.write(result.stderr)
-            raise RuntimeError(
-                f"aws s3 cp failed for chunk {chunk_index} (exit {result.returncode})"
-            )
+        for pid in chunk:
+            # fsu:foo → fsu_foo (Islandora S3 path convention)
+            slug = pid.replace(":", "_")
+            cmd.extend(["--include", f"*{slug}*RELS-EXT*"])
+
+        subprocess.run(
+            cmd,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
 
 
 # ---------------------------------------------------------------------------
-# RELS-EXT parsing — subject-filtered
+# RELS-EXT parsing (subject-filtered, globally deduplicated)
 # ---------------------------------------------------------------------------
 
 def parse_rels_ext(
-        staging: Path,
-        collection_pids: set[str],
-) -> tuple[dict[str, list[str]], dict[str, int], list[str]]:
-    """Parse staged RELS-EXT RDF.
+    staging: Path,
+    collection_pids: set[str],
+) -> tuple[dict[str, list[str]], dict[str, int], list[str], int]:
+    """Parse RELS-EXT files staged under ``staging``.
 
-    Returns:
-        parent_map       : pid -> list of parent pids (via isMemberOfCollection)
-        files_per_pid    : pid -> count of RELS-EXT files seen for that pid
-        unresolved_pids  : collection pids for which no RELS-EXT subject matched
+    Returns
+    -------
+    parent_map : dict mapping subject PID → sorted list of unique parent PIDs.
+                 Deduplication is global across all RELS-EXT files for the
+                 same subject, not just within a single file.
+    files_per_pid : dict mapping subject PID → count of RELS-EXT files kept
+                    for that PID. Useful to audit S3-glob fan-out.
+    unresolved : sorted list of collection PIDs with no RELS-EXT located.
+    rejected : total RELS-EXT files encountered whose subject is not in
+               the collection inventory (i.e., object-level RELS-EXT that
+               the S3 include glob pulled in incidentally).
     """
-    parent_map: dict[str, list[str]] = defaultdict(list)
+
+    parent_sets: dict[str, set[str]] = defaultdict(set)
     files_per_pid: dict[str, int] = defaultdict(int)
+
     kept = 0
     rejected = 0
-    parse_errors: list[tuple[Path, str]] = []
 
     for path in staging.rglob("*"):
+
         if not path.is_file():
             continue
+
         if "RELS-EXT" not in path.name:
             continue
 
         try:
             tree = ET.parse(path)
-        except ET.ParseError as exc:
-            parse_errors.append((path, str(exc)))
+        except ET.ParseError:
+            rejected += 1
             continue
 
         root = tree.getroot()
+        subject_pid: str | None = None
 
-        # Find the Description with an rdf:about that matches one of our
-        # collection PIDs. Only then do we accept this file as describing a
-        # collection.
-        subject_pid = None
         for element in root.iter():
-            about = element.attrib.get(RDF_ABOUT)
-            if not about or not about.startswith(FEDORA_PREFIX):
-                continue
-            candidate = about[len(FEDORA_PREFIX):]
-            if candidate in collection_pids:
-                subject_pid = candidate
+            about = element.attrib.get(RDF_ABOUT, "")
+            if about.startswith(FEDORA_PREFIX):
+                subject_pid = about[len(FEDORA_PREFIX):]
                 break
 
         if subject_pid is None:
             rejected += 1
             continue
 
+        # Subject-level filter: only keep RELS-EXT whose subject is a
+        # collection in the authoritative inventory.
+        if subject_pid not in collection_pids:
+            rejected += 1
+            continue
+
         kept += 1
         files_per_pid[subject_pid] += 1
 
-        # Extract isMemberOfCollection targets within this document.
-        parents_here: list[str] = []
+        # Add every declared parent to the set.  Within-file duplicates
+        # and across-file duplicates are both absorbed by set semantics.
         for element in root.iter(MEMBER_OF_TAG):
             resource = element.attrib.get(RDF_RESOURCE, "")
             if resource.startswith(FEDORA_PREFIX):
                 parent_pid = resource[len(FEDORA_PREFIX):]
-                parents_here.append(parent_pid)
+                parent_sets[subject_pid].add(parent_pid)
 
-        # Dedupe within this document while preserving order.
-        seen: set[str] = set()
-        for p in parents_here:
-            if p not in seen:
-                parent_map[subject_pid].append(p)
-                seen.add(p)
+        # Ensure the subject appears in parent_sets even with no parents,
+        # so downstream iteration finds it.
+        parent_sets.setdefault(subject_pid, set())
+
+    unresolved = sorted(
+        pid for pid in collection_pids
+        if pid not in files_per_pid
+    )
 
     print(f"    RELS-EXT files kept (subject in inventory): {kept:,}")
     print(f"    RELS-EXT files rejected (subject not a collection): {rejected:,}")
-    if parse_errors:
-        print(f"    RELS-EXT parse errors: {len(parse_errors):,}")
-        for path, err in parse_errors[:5]:
-            print(f"        {path.name}: {err}")
-        if len(parse_errors) > 5:
-            print(f"        ... plus {len(parse_errors) - 5} more")
 
-    # Ensure every collection PID has an entry (possibly empty).
-    for pid in collection_pids:
-        parent_map.setdefault(pid, [])
+    # Convert to deterministic sorted lists for downstream code.
+    parent_map = {
+        pid: sorted(parents)
+        for pid, parents in parent_sets.items()
+    }
 
-    unresolved = sorted(
-        pid for pid in collection_pids if files_per_pid.get(pid, 0) == 0
-    )
-
-    return dict(parent_map), dict(files_per_pid), unresolved
+    return parent_map, dict(files_per_pid), unresolved, kept
 
 
 # ---------------------------------------------------------------------------
 # Tree construction
 # ---------------------------------------------------------------------------
 
-def build_children(
-        collection_pids: set[str],
-        parent_map: dict[str, list[str]],
+def build_tree(
+    collection_pids: set[str],
+    parent_map: dict[str, list[str]],
 ) -> tuple[dict[str, list[str]], list[str]]:
-    """Invert parent_map into children; identify roots.
+    """Build child→parent edges and identify roots.
 
-    A root is a collection PID whose parent_map entry is empty, or whose
-    only parents lie outside the collection inventory.
+    Edges are deduplicated by set semantics.
+
+    Roots are collection PIDs that either declare no parents at all or
+    declare only parents that are not themselves in the collection
+    inventory (i.e., references outside the collection tree).
     """
-    children: dict[str, list[str]] = defaultdict(list)
+
+    child_sets: dict[str, set[str]] = defaultdict(set)
+
     for child, parents in parent_map.items():
         for parent in parents:
             if parent in collection_pids:
-                children[parent].append(child)
+                child_sets[parent].add(child)
 
-    # Deterministic ordering for reproducible output.
-    for pid in children:
-        children[pid] = sorted(set(children[pid]))
+    children = {
+        parent: sorted(kids)
+        for parent, kids in child_sets.items()
+    }
 
     roots: list[str] = []
-    for pid in collection_pids:
+
+    for pid in sorted(collection_pids):
         parents = parent_map.get(pid, [])
         in_inventory = [p for p in parents if p in collection_pids]
         if not in_inventory:
             roots.append(pid)
 
-    return dict(children), sorted(roots)
+    return children, roots
 
 
 # ---------------------------------------------------------------------------
-# Cycle detection (iterative)
+# Cycle detection (iterative DFS)
 # ---------------------------------------------------------------------------
 
 def detect_cycles(
-        collection_pids: set[str],
-        children: dict[str, list[str]],
+    collection_pids: list[str],
+    children: dict[str, list[str]],
 ) -> list[list[str]]:
-    """Iterative DFS cycle detection. Returns list of cycle paths."""
+    """Return a list of cycle paths detected in the child graph.
+
+    Uses the classic three-color DFS, implemented iteratively so that
+    deep or pathological graphs do not exhaust the recursion limit.
+    """
+
     WHITE, GRAY, BLACK = 0, 1, 2
-    color: dict[str, int] = {pid: WHITE for pid in collection_pids}
+    color: dict[str, int] = defaultdict(lambda: WHITE)
+    parent: dict[str, str | None] = {}
     cycles: list[list[str]] = []
 
-    for start in sorted(collection_pids):
+    for start in collection_pids:
+
         if color[start] != WHITE:
             continue
 
-        # Stack entries: (pid, child_iterator, path_index)
-        stack: list[tuple[str, iter, int]] = []
-        path: list[str] = []
-        path_index: dict[str, int] = {}
-
+        stack: list[tuple[str, int]] = [(start, 0)]
+        parent[start] = None
         color[start] = GRAY
-        path.append(start)
-        path_index[start] = 0
-        stack.append((start, iter(children.get(start, [])), 0))
 
         while stack:
-            pid, it, _ = stack[-1]
-            try:
-                child = next(it)
-            except StopIteration:
-                color[pid] = BLACK
+
+            node, idx = stack[-1]
+            kids = children.get(node, [])
+
+            if idx >= len(kids):
+                color[node] = BLACK
                 stack.pop()
-                path_index.pop(path.pop(), None)
                 continue
 
-            if color.get(child, WHITE) == GRAY:
-                # Cycle found; record the loop starting from the first
-                # occurrence of `child` in the current path.
-                start_idx = path_index[child]
-                cycles.append(path[start_idx:] + [child])
-            elif color.get(child, WHITE) == WHITE:
-                color[child] = GRAY
-                path_index[child] = len(path)
-                path.append(child)
-                stack.append((child, iter(children.get(child, [])), 0))
-            # BLACK children are already fully explored; ignore.
+            # Advance this frame's iterator.
+            stack[-1] = (node, idx + 1)
+            kid = kids[idx]
+
+            if color[kid] == WHITE:
+                parent[kid] = node
+                color[kid] = GRAY
+                stack.append((kid, 0))
+
+            elif color[kid] == GRAY:
+                # Reconstruct the cycle: walk parents from `node` back to `kid`.
+                cycle: list[str] = [kid, node]
+                step = node
+                while parent.get(step) is not None and parent[step] != kid:
+                    step = parent[step]
+                    cycle.append(step)
+                cycle.append(kid)
+                cycles.append(list(reversed(cycle)))
+            # BLACK → cross/forward edge in DAG; not a cycle.
 
     return cycles
 
 
 # ---------------------------------------------------------------------------
-# Subtree counts and depth (both iterative)
+# Subtree counts (iterative post-order DFS)
 # ---------------------------------------------------------------------------
 
 def compute_subtree_counts(
-        roots: list[str],
-        children: dict[str, list[str]],
-        direct_counts: dict[str, int],
+    roots: list[str],
+    children: dict[str, list[str]],
+    direct_counts: dict[str, int],
 ) -> dict[str, int]:
-    """Post-order iterative sum of direct counts into subtree totals."""
+
     subtree: dict[str, int] = {}
 
     for root in roots:
-        # Iterative post-order via two-pass stack.
-        order: list[str] = []
-        stack: list[str] = [root]
-        seen: set[str] = set()
-        while stack:
-            pid = stack.pop()
-            if pid in seen:
-                continue
-            seen.add(pid)
-            order.append(pid)
-            for child in children.get(pid, []):
-                if child not in seen:
-                    stack.append(child)
 
-        # Reverse order gives children-before-parents.
-        for pid in reversed(order):
-            total = direct_counts.get(pid, 0)
-            for child in children.get(pid, []):
-                total += subtree.get(child, 0)
-            # Keep max in case of shared sub-DAGs (same child under two parents).
-            prev = subtree.get(pid)
-            if prev is None or total > prev:
-                subtree[pid] = total
+        if root in subtree:
+            continue
+
+        stack: list[tuple[str, int]] = [(root, 0)]
+
+        while stack:
+
+            node, idx = stack[-1]
+            kids = children.get(node, [])
+
+            if idx < len(kids):
+                stack[-1] = (node, idx + 1)
+                kid = kids[idx]
+                if kid not in subtree:
+                    stack.append((kid, 0))
+                continue
+
+            total = direct_counts.get(node, 0)
+            for kid in kids:
+                total += subtree.get(kid, 0)
+            subtree[node] = total
+            stack.pop()
 
     return subtree
 
 
-def compute_depths(
-        roots: list[str],
-        children: dict[str, list[str]],
-) -> dict[str, int]:
-    """BFS shortest-path depth from any root."""
-    depth: dict[str, int] = {}
-    queue: deque[tuple[str, int]] = deque()
-    for root in roots:
-        depth[root] = 0
-        queue.append((root, 0))
+# ---------------------------------------------------------------------------
+# Depth map (iterative BFS)
+# ---------------------------------------------------------------------------
 
-    while queue:
-        pid, d = queue.popleft()
-        for child in children.get(pid, []):
+def compute_depths(
+    roots: list[str],
+    children: dict[str, list[str]],
+) -> dict[str, int]:
+    """Return each PID's shortest-path depth from any root."""
+
+    depth: dict[str, int] = {}
+    queue: list[tuple[str, int]] = [(r, 0) for r in roots]
+    head = 0
+
+    for r in roots:
+        depth[r] = 0
+
+    while head < len(queue):
+
+        node, d = queue[head]
+        head += 1
+
+        for kid in children.get(node, []):
             nd = d + 1
-            if child not in depth or nd < depth[child]:
-                depth[child] = nd
-                queue.append((child, nd))
+            existing = depth.get(kid)
+            if existing is None or nd < existing:
+                depth[kid] = nd
+                queue.append((kid, nd))
 
     return depth
 
 
 # ---------------------------------------------------------------------------
-# DB correlation
+# Direct-count correlation with figshare.db
 # ---------------------------------------------------------------------------
 
 def load_direct_counts(
-        db_path: Path,
-        collection_pids: set[str],
+    db_path: Path,
+    collection_pids: set[str],
 ) -> dict[str, int]:
-    """Count objects per collection PID by matching the trailing component
-    of objects.source_collection to pid-as-path (fsu:foo -> fsu_foo)."""
-    if not db_path.is_file():
-        print(f"    WARNING: DB not found at {db_path}; direct counts = 0")
-        return {pid: 0 for pid in collection_pids}
+    """Count objects per leaf collection PID.
 
-    # Build pid-component -> pid map for O(1) lookup.
-    component_to_pid = {_pid_to_path_component(pid): pid for pid in collection_pids}
+    Uses the convention ``fsu:foo`` ↔ path component ``fsu_foo``.  Objects
+    whose source_collection leaf does not match any PID in the inventory
+    are counted into no collection (this is observable as the shortfall
+    between the root subtree total and the migratable population).
+    """
 
     counts: dict[str, int] = defaultdict(int)
-    con = sqlite3.connect(str(db_path))
+
+    slug_to_pid = {
+        pid.replace(":", "_"): pid for pid in collection_pids
+    }
+
+    if not db_path.exists():
+        print(
+            f"    WARNING: migration DB not found: {db_path} "
+            f"(direct counts will be zero)"
+        )
+        return dict(counts)
+
+    conn = sqlite3.connect(str(db_path))
     try:
-        cur = con.cursor()
-        cur.execute("SELECT source_collection FROM objects WHERE source_collection IS NOT NULL")
-        for (sc,) in cur:
-            if not sc:
-                continue
-            tail = sc.rstrip("/").rsplit("/", 1)[-1]
-            pid = component_to_pid.get(tail)
+        cursor = conn.execute(
+            "SELECT source_collection FROM objects "
+            "WHERE source_collection IS NOT NULL"
+        )
+        for (hierarchy,) in cursor:
+            leaf = hierarchy.rstrip("/").rsplit("/", 1)[-1]
+            pid = slug_to_pid.get(leaf)
             if pid is not None:
                 counts[pid] += 1
     finally:
-        con.close()
+        conn.close()
 
     return dict(counts)
 
@@ -468,161 +529,227 @@ def load_direct_counts(
 # Rendering
 # ---------------------------------------------------------------------------
 
-def render_tree_text(
-        roots: list[str],
-        children: dict[str, list[str]],
-        direct_counts: dict[str, int],
-        subtree_counts: dict[str, int],
+def render_ascii_tree(
+    roots: list[str],
+    children: dict[str, list[str]],
+    direct_counts: dict[str, int],
+    subtree_counts: dict[str, int],
 ) -> str:
-    """Render ASCII box-drawing tree with direct and subtree counts."""
+    """Render a box-drawing ASCII tree.  Shared subtrees are shown wherever
+    their parents place them; repeat occurrences are marked with a dagger."""
+
     lines: list[str] = []
+    seen: set[str] = set()
 
-    def label(pid: str) -> str:
+    def walk(pid: str, prefix: str, is_last: bool, is_root: bool) -> None:
+        connector = "" if is_root else ("└── " if is_last else "├── ")
         direct = direct_counts.get(pid, 0)
-        subtree = subtree_counts.get(pid, 0)
-        return f"{pid}  [direct={direct:,}]  (subtree={subtree:,})"
-
-    def emit(pid: str, prefix: str, is_last: bool, is_root: bool) -> None:
-        if is_root:
-            lines.append(label(pid))
-            new_prefix = ""
-        else:
-            connector = "└── " if is_last else "├── "
-            lines.append(f"{prefix}{connector}{label(pid)}")
-            new_prefix = prefix + ("    " if is_last else "│   ")
+        subtotal = subtree_counts.get(pid, 0)
+        marker = " †" if pid in seen else ""
+        lines.append(
+            f"{prefix}{connector}{pid}  "
+            f"[direct={direct:,}]  (subtree={subtotal:,}){marker}"
+        )
+        seen.add(pid)
 
         kids = children.get(pid, [])
-        # Order children by subtree size desc, then by PID for stability.
-        kids_sorted = sorted(
-            kids,
-            key=lambda c: (-subtree_counts.get(c, 0), c),
+        if not kids:
+            return
+
+        new_prefix = (
+            prefix
+            if is_root
+            else prefix + ("    " if is_last else "│   ")
         )
-        for i, child in enumerate(kids_sorted):
-            emit(child, new_prefix, i == len(kids_sorted) - 1, False)
+        for i, kid in enumerate(kids):
+            walk(kid, new_prefix, i == len(kids) - 1, is_root=False)
 
-    # Order roots by subtree size desc for readability.
-    roots_sorted = sorted(roots, key=lambda r: (-subtree_counts.get(r, 0), r))
-    for i, root in enumerate(roots_sorted):
-        if i > 0:
-            lines.append("")
-        emit(root, "", True, True)
+    for i, root in enumerate(roots):
+        walk(root, "", i == len(roots) - 1, is_root=True)
 
-    return "\n".join(lines) + "\n"
+    if any(" †" in line for line in lines):
+        lines.append("")
+        lines.append("† = collection also appears under another parent; "
+                     "shown once per occurrence.")
+
+    return "\n".join(lines)
 
 
-def render_tree_markdown(
-        roots: list[str],
-        children: dict[str, list[str]],
-        direct_counts: dict[str, int],
-        subtree_counts: dict[str, int],
+def render_markdown_tree(
+    roots: list[str],
+    children: dict[str, list[str]],
+    direct_counts: dict[str, int],
+    subtree_counts: dict[str, int],
 ) -> str:
-    """Render nested-bullet Markdown version."""
+
     lines: list[str] = ["# Islandora Collection Tree", ""]
 
-    def emit(pid: str, indent: int) -> None:
+    def walk(pid: str, depth: int) -> None:
         direct = direct_counts.get(pid, 0)
-        subtree = subtree_counts.get(pid, 0)
-        lines.append(f"{'  ' * indent}- **{pid}** — direct: {direct:,}, subtree: {subtree:,}")
-        kids = sorted(
-            children.get(pid, []),
-            key=lambda c: (-subtree_counts.get(c, 0), c),
+        subtotal = subtree_counts.get(pid, 0)
+        indent = "  " * depth
+        lines.append(
+            f"{indent}- `{pid}` — direct={direct:,}, subtree={subtotal:,}"
         )
-        for child in kids:
-            emit(child, indent + 1)
+        for kid in children.get(pid, []):
+            walk(kid, depth + 1)
 
-    roots_sorted = sorted(roots, key=lambda r: (-subtree_counts.get(r, 0), r))
-    for root in roots_sorted:
-        emit(root, 0)
-        lines.append("")
+    for root in roots:
+        walk(root, 0)
 
     return "\n".join(lines) + "\n"
 
 
+# ---------------------------------------------------------------------------
+# Output writers
+# ---------------------------------------------------------------------------
+
 def write_outputs(
-        out_dir: Path,
-        collection_pids: list[str],
-        parent_map: dict[str, list[str]],
-        children: dict[str, list[str]],
-        roots: list[str],
-        direct_counts: dict[str, int],
-        subtree_counts: dict[str, int],
-        depth_map: dict[str, int],
-        unresolved: list[str],
+    out_dir: Path,
+    collection_pids: list[str],
+    parent_map: dict[str, list[str]],
+    children: dict[str, list[str]],
+    roots: list[str],
+    direct_counts: dict[str, int],
+    subtree_counts: dict[str, int],
+    depth_map: dict[str, int],
+    files_per_pid: dict[str, int],
+    unresolved: list[str],
 ) -> None:
+
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # ASCII tree
+    # 1. ASCII tree
     (out_dir / "collection_tree.txt").write_text(
-        render_tree_text(roots, children, direct_counts, subtree_counts),
+        render_ascii_tree(roots, children, direct_counts, subtree_counts)
+        + "\n",
         encoding="utf-8",
     )
 
-    # Markdown tree
+    # 2. Markdown tree
     (out_dir / "collection_tree.md").write_text(
-        render_tree_markdown(roots, children, direct_counts, subtree_counts),
+        render_markdown_tree(
+            roots, children, direct_counts, subtree_counts,
+        ),
         encoding="utf-8",
     )
 
-    # Edges CSV
-    with (out_dir / "collection_edges.csv").open("w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["child_pid", "parent_pid"])
+    # 3. Edges
+    with (out_dir / "collection_edges.csv").open(
+        "w", newline="", encoding="utf-8",
+    ) as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["child_pid", "parent_pid"])
         for child in sorted(parent_map):
             for parent in parent_map[child]:
-                w.writerow([child, parent])
+                if parent in set(collection_pids):
+                    writer.writerow([child, parent])
 
-    # Summary CSV
-    with (out_dir / "collection_summary.csv").open("w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["pid", "depth", "direct_count", "subtree_count", "child_count"])
+    # 4. Flat summary
+    with (out_dir / "collection_summary.csv").open(
+        "w", newline="", encoding="utf-8",
+    ) as fh:
+        writer = csv.writer(fh)
+        writer.writerow([
+            "pid",
+            "depth",
+            "direct_objects",
+            "subtree_objects",
+            "child_collections",
+            "parent_count",
+            "rels_ext_files",
+        ])
         for pid in sorted(collection_pids):
-            w.writerow([
+            writer.writerow([
                 pid,
                 depth_map.get(pid, ""),
                 direct_counts.get(pid, 0),
                 subtree_counts.get(pid, 0),
                 len(children.get(pid, [])),
+                len(parent_map.get(pid, [])),
+                files_per_pid.get(pid, 0),
             ])
 
-    # Multi-parent audit
-    with (out_dir / "collection_multi_parent.csv").open("w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["pid", "parent_count", "parent_pids"])
+    # 5. Multi-parent audit (post-deduplication)
+    with (out_dir / "collection_multi_parent.csv").open(
+        "w", newline="", encoding="utf-8",
+    ) as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["pid", "parent_count", "parent_pids"])
         for pid in sorted(parent_map):
             parents = parent_map[pid]
             if len(parents) > 1:
-                w.writerow([pid, len(parents), ";".join(parents)])
+                writer.writerow([
+                    pid,
+                    len(parents),
+                    ";".join(parents),
+                ])
 
-    # Orphan audit — root collections with no direct objects
-    with (out_dir / "collection_orphans.csv").open("w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["pid", "direct_objects", "subtree_objects", "child_collections"])
-        root_set = set(roots)
-        for pid in sorted(root_set):
+    # 6. Orphan audit (roots with no direct objects)
+    with (out_dir / "collection_orphans.csv").open(
+        "w", newline="", encoding="utf-8",
+    ) as fh:
+        writer = csv.writer(fh)
+        writer.writerow([
+            "pid",
+            "direct_objects",
+            "subtree_objects",
+            "child_collections",
+        ])
+        for pid in sorted(roots):
             if direct_counts.get(pid, 0) == 0:
-                w.writerow([
+                writer.writerow([
                     pid,
                     0,
                     subtree_counts.get(pid, 0),
                     len(children.get(pid, [])),
                 ])
 
-    # Unresolved PIDs (no RELS-EXT located)
-    if unresolved:
-        with (out_dir / "collection_unresolved.csv").open("w", newline="", encoding="utf-8") as fh:
-            w = csv.writer(fh)
-            w.writerow(["pid"])
-            for pid in unresolved:
-                w.writerow([pid])
+    # 7. Unresolved inventory
+    with (out_dir / "collection_unresolved.csv").open(
+        "w", newline="", encoding="utf-8",
+    ) as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["pid"])
+        for pid in unresolved:
+            writer.writerow([pid])
 
-    print(f"    Wrote: {out_dir}/collection_tree.txt")
-    print(f"    Wrote: {out_dir}/collection_tree.md")
-    print(f"    Wrote: {out_dir}/collection_edges.csv")
-    print(f"    Wrote: {out_dir}/collection_summary.csv")
-    print(f"    Wrote: {out_dir}/collection_multi_parent.csv")
-    print(f"    Wrote: {out_dir}/collection_orphans.csv")
-    if unresolved:
-        print(f"    Wrote: {out_dir}/collection_unresolved.csv")
+    # 8. RELS-EXT fan-out
+    with (out_dir / "collection_rels_ext_fanout.csv").open(
+        "w", newline="", encoding="utf-8",
+    ) as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["pid", "rels_ext_files"])
+        for pid, n in sorted(
+            files_per_pid.items(), key=lambda x: (-x[1], x[0]),
+        ):
+            writer.writerow([pid, n])
+
+    for name in (
+        "collection_tree.txt",
+        "collection_tree.md",
+        "collection_edges.csv",
+        "collection_summary.csv",
+        "collection_multi_parent.csv",
+        "collection_orphans.csv",
+        "collection_unresolved.csv",
+        "collection_rels_ext_fanout.csv",
+    ):
+        print(f"    Wrote: {out_dir / name}")
+
+
+def write_cycle_file(out_dir: Path, cycles: list[list[str]]) -> Path:
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "collection_cycles.csv"
+
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["cycle_path"])
+        for cycle in cycles:
+            writer.writerow([" -> ".join(cycle)])
+
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -630,58 +757,75 @@ def write_outputs(
 # ---------------------------------------------------------------------------
 
 def main() -> int:
+
     args = parse_args()
 
-    srcbuck = os.environ.get("SRCBUCK", "").strip()
-    prefix = os.environ.get("PREFIX", "").strip()
-    if not srcbuck:
-        print("ERROR: SRCBUCK must be set in the environment.", file=sys.stderr)
-        return 2
-
-    # 1. Load collection PIDs
     collection_pids = load_collection_pids(args.collection_pids)
-    print(f"\n[1/5] Loaded {len(collection_pids):,} collection PIDs.")
-    print("      Sample:")
-    for pid in collection_pids[:10]:
-        print(f"        {pid}")
-
     pid_set = set(collection_pids)
 
-    # 2. Download RELS-EXT
-    print(f"\n[2/5] Downloading RELS-EXT RDF for {len(collection_pids):,} collections...")
+    print(f"\n[1/5] Loaded {len(collection_pids):,} collection PIDs.")
+    if collection_pids:
+        print(f"      Sample:")
+        for pid in collection_pids[:10]:
+            print(f"        {pid}")
+
     staging = Path(tempfile.mkdtemp(
         prefix="rels_ext_tree_",
         dir=os.environ.get("TMPDIR", "/tmp"),
     ))
 
     try:
-        download_rels_ext(collection_pids, staging, srcbuck, prefix)
+        print(
+            f"\n[2/5] Downloading RELS-EXT RDF for "
+            f"{len(collection_pids):,} collections..."
+        )
+        download_rels_ext(args.bucket, args.prefix, collection_pids, staging)
 
-        # 3. Parse, filtering to RELS-EXT whose subject is a collection PID
-        print(f"\n[3/5] Parsing isMemberOfCollection relationships (subject-filtered)...")
-        parent_map, files_per_pid, unresolved = parse_rels_ext(staging, pid_set)
+        print(
+            f"\n[3/5] Parsing isMemberOfCollection relationships "
+            f"(subject-filtered, globally deduplicated)..."
+        )
+        parent_map, files_per_pid, unresolved, kept = parse_rels_ext(
+            staging, pid_set,
+        )
+
+        if files_per_pid:
+            counts_sorted = sorted(files_per_pid.values(), reverse=True)
+            multi_file = sum(1 for n in counts_sorted if n > 1)
+            median = counts_sorted[len(counts_sorted) // 2]
+            print(
+                f"    Files per collection: "
+                f"max={counts_sorted[0]}, "
+                f"median={median}, "
+                f"min={counts_sorted[-1]}"
+            )
+            print(
+                f"    Collections with multiple RELS-EXT copies: "
+                f"{multi_file:,}"
+            )
 
         if unresolved:
-            print(f"    WARNING: {len(unresolved)} collections had no matching RELS-EXT.")
+            print(
+                f"    WARNING: {len(unresolved)} collections had no "
+                f"RELS-EXT located."
+            )
             for pid in unresolved[:10]:
-                print(f"        - {pid}")
+                print(f"      - {pid}")
             if len(unresolved) > 10:
-                print(f"        ... plus {len(unresolved) - 10} more")
+                print(f"      ... plus {len(unresolved) - 10} more")
 
-        # 4. Build tree, detect cycles, correlate with DB
         print(f"\n[4/5] Building tree and correlating with migration database...")
-        children, roots = build_children(pid_set, parent_map)
 
-        cycles = detect_cycles(pid_set, children)
+        children, roots = build_tree(pid_set, parent_map)
+
+        cycles = detect_cycles(collection_pids, children)
         if cycles:
-            args.output_dir.mkdir(parents=True, exist_ok=True)
-            cycle_file = args.output_dir / "collection_cycles.csv"
-            with cycle_file.open("w", newline="", encoding="utf-8") as fh:
-                w = csv.writer(fh)
-                w.writerow(["cycle_path"])
-                for cyc in cycles:
-                    w.writerow([" -> ".join(cyc)])
-            print(f"    ERROR: {len(cycles)} cycle(s) detected; see {cycle_file}")
+            cycle_file = write_cycle_file(args.output_dir, cycles)
+            print(
+                f"\nERROR: Detected {len(cycles)} collection hierarchy "
+                f"cycle(s). See {cycle_file}",
+                file=sys.stderr,
+            )
             return 3
 
         direct_counts = load_direct_counts(args.db, pid_set)
@@ -689,38 +833,60 @@ def main() -> int:
         depth_map = compute_depths(roots, children)
 
         # Relationship summary
-        with_parents = sum(1 for v in parent_map.values() if v)
-        multi_parent = [pid for pid, v in parent_map.items() if len(v) > 1]
+        declares_parent = sum(1 for p in parent_map.values() if p)
+        resolves_in_inv = len(pid_set) - len(roots)
+        multi_parent = sum(1 for p in parent_map.values() if len(p) > 1)
+        edge_count = sum(len(v) for v in children.values())
 
         print()
         print("    Relationship summary")
         print("    --------------------")
-        print(f"    Collections with parents    : {with_parents:,}")
-        print(f"    Collections without parents : {len(collection_pids) - with_parents:,}")
-        print(f"    Multi-parent collections    : {len(multi_parent):,}")
-
-        edge_count = sum(len(v) for v in children.values())
-        max_depth = max(depth_map.values()) if depth_map else 0
-        largest_pid = max(subtree_counts, key=subtree_counts.get) if subtree_counts else None
+        print(
+            f"    Declares any parent in RELS-EXT : {declares_parent:,}"
+        )
+        print(
+            f"    No parent declared              : "
+            f"{len(pid_set) - declares_parent:,}"
+        )
+        print(
+            f"    Resolves to in-inventory parent : {resolves_in_inv:,}"
+        )
+        print(
+            f"    Roots (no in-inventory parent)  : {len(roots):,}"
+        )
+        print(
+            f"    Multi-parent collections        : {multi_parent:,}"
+        )
 
         print()
         print("    Tree statistics")
         print("    ---------------")
-        print(f"    Roots                : {len(roots):,}")
-        print(f"    Edges                : {edge_count:,}")
-        print(f"    Maximum depth        : {max_depth}")
-        print(f"    Total direct count   : {sum(direct_counts.values()):,}")
-        print(f"    Root subtree totals  : {sum(subtree_counts.get(r, 0) for r in roots):,}")
-        if largest_pid:
-            print(f"    Largest subtree      : {largest_pid} ({subtree_counts[largest_pid]:,} objects)")
+        print(f"    Collections     : {len(collection_pids):,}")
+        print(f"    Edges           : {edge_count:,}")
+        print(
+            f"    Max depth       : "
+            f"{max(depth_map.values()) if depth_map else 0}"
+        )
+        total_direct = sum(direct_counts.values())
+        root_subtotals = sum(subtree_counts.get(r, 0) for r in roots)
+        print(f"    Total direct    : {total_direct:,}")
+        print(f"    Root subtotals  : {root_subtotals:,}")
+
+        if subtree_counts:
+            largest_pid = max(subtree_counts, key=subtree_counts.get)
+            print(
+                f"    Largest subtree : {largest_pid} "
+                f"({subtree_counts[largest_pid]:,} objects)"
+            )
 
         print()
         print("    Top 25 collections by direct count")
         print("    ----------------------------------")
-        for pid, count in sorted(direct_counts.items(), key=lambda x: -x[1])[:25]:
-            print(f"    {count:>8,}  {pid}")
+        for pid, count in sorted(
+            direct_counts.items(), key=lambda x: (-x[1], x[0]),
+        )[:25]:
+            print(f"      {count:>8,}  {pid}")
 
-        # 5. Write artifacts
         print(f"\n[5/5] Writing outputs to {args.output_dir}...")
         write_outputs(
             args.output_dir,
@@ -731,12 +897,13 @@ def main() -> int:
             direct_counts,
             subtree_counts,
             depth_map,
+            files_per_pid,
             unresolved,
         )
 
     finally:
         if args.keep_rels_ext:
-            print(f"\n    RELS-EXT preserved at: {staging}")
+            print(f"\n(Retaining staging at: {staging})")
         else:
             shutil.rmtree(staging, ignore_errors=True)
 
@@ -745,4 +912,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
