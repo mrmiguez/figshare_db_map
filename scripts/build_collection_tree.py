@@ -64,6 +64,45 @@ FEDORA_PREFIX = "info:fedora/"
 MEMBER_OF_TAG = "{info:fedora/fedora-system:def/relations-external#}isMemberOfCollection"
 
 
+#----------------------------------------------------------------------------
+# Cycle detection
+#----------------------------------------------------------------------------
+
+def detect_cycles(
+        collection_pids: set[str],
+        children: dict[str, list[str]],
+) -> list[list[str]]:
+
+    cycles: list[list[str]] = []
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(pid: str, path: list[str]) -> None:
+
+        if pid in visiting:
+            try:
+                start = path.index(pid)
+                cycles.append(path[start:] + [pid])
+            except ValueError:
+                cycles.append(path + [pid])
+            return
+
+        if pid in visited:
+            return
+
+        visiting.add(pid)
+
+        for child in children.get(pid, []):
+            visit(child, path + [child])
+
+        visiting.remove(pid)
+        visited.add(pid)
+
+    for pid in sorted(collection_pids):
+        visit(pid, [pid])
+
+    return cycles
+
 # ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
@@ -307,12 +346,27 @@ def compute_subtree_counts(
 ) -> dict[str, int]:
     """Recursively sum direct counts across each subtree."""
     subtree: dict[str, int] = {}
+    visiting: set[str] = set()
 
     def visit(pid: str) -> int:
+
+        if pid in visiting:
+            raise RuntimeError(
+                    f"Cycle detected while computing subtree counts: {pid}"
+            )
+
+        if pid in subtree:
+            return subtree[pid]
+
+        visiting.add(pid)
+
         total = direct_counts.get(pid, 0)
         for child in children.get(pid, []):
             total += visit(child)
         subtree[pid] = total
+        
+        visiting.removing(pid)
+
         return total
 
     for root in roots:
@@ -331,11 +385,28 @@ def compute_depths(
     children: dict[str, list[str]],
 ) -> dict[str, int]:
     depth: dict[str, int] = {}
+    visiting: set[tr] = set()
 
     def visit(pid: str, d: int) -> None:
-        depth[pid] = d
+      
+        if pid in visiting:
+            raise RuntimeError(
+                    f"Cycle detected while computing depth: {pid}"
+            )
+
+        existing = depth.get(pid)
+
+        if existing is not None:
+            depth[pid] = min(existing, d)
+        else:
+            depth[pid] = d
+
+        visiting.add(pid)
+
         for child in children.get(pid, []):
             visit(child, d + 1)
+
+        visiting.remove(pid)
 
     for root in roots:
         visit(root, 0)
@@ -460,6 +531,83 @@ def write_outputs(
     print(f"    Wrote: {out_dir}/collection_edges.csv")
     print(f"    Wrote: {out_dir}/collection_summary.csv")
 
+    #
+    # Multi-parent audit
+    #
+
+    with (
+        out_dir / "collection_multi_parent.csv"
+    ).open("w", newline="", encoding="utf-8") as fh:
+
+        writer = csv.writer(fh)
+
+        writer.writerow(
+            [
+                "pid",
+                "parent count",
+                "parent_pids",
+            ]
+        )
+
+        for pid in sorted(parent_map):
+
+            parents = parent_map.get(pid, [])
+
+            if len(parents) > 1:
+
+                writer.writerow(
+                    [
+                        pid,
+                        len(parents)
+                        ";".join(parents),
+                    ]
+                )
+
+    #
+    # Orphan audit
+    #
+
+    with (
+        out_dir / "collection_orphans.csv"
+    ).open("w", newline="", encoding="utf-8") as fh:
+
+        writer = csv.writer(fh)
+
+        writer.writerow(
+            [
+                "pid",
+                "direct_objects",
+                "subtree_objects",
+                "child_collections",
+            ]
+        )
+
+        for pid in sorted(collection_pids):
+
+            is_root = not parent_map.get(pid)
+
+            if (
+                is_root
+                and direct_counts.get(pid, 0) == 0
+            ):
+
+                writer.writerow(
+                    [
+                        pid,
+                        direct_counts.get(pid, 0),
+                        subtree_counts.get(pid, 0),
+                        len(children.get(pid, [])),
+                    ]
+                )
+
+    print(
+        f"Wrote: {out_dir}/collection_multi_parent.csv"
+    )
+
+    print(
+        f"Wrote: {out_dir}/collection_orphans.csv"
+    )
+
 
 # ---------------------------------------------------------------------------
 # Main
@@ -486,6 +634,11 @@ def main() -> int:
     )
     print(f"\n[1/5] Loaded {len(collection_pids):,} collection PIDs.")
 
+    print(f"\\n Collection sample:")
+
+    for pid in collection_pids[:10]:
+        print(f"    {pid}")
+    
     # 2. Download RELS-EXT RDF for each collection
     staging = Path(tempfile.mkdtemp(prefix="rels_ext_tree_", dir=os.environ.get("TMPDIR", "/tmp")))
 
@@ -505,18 +658,144 @@ def main() -> int:
         for pid in collection_pids:
             parent_map.setdefault(pid, [])
 
+        collections_with_parents = sum(
+            1 for v in parent_map.values() if v
+        )   
+
+        collections_without_parents = (
+            len(collection_pids) -
+            collections_with_parents
+        )
+
+        multi_parent = [
+            pid
+            for pid, parents in parent_map.items()
+            if len(parents) > 1
+        ]
+
+        print()
+        print(" Relationship Summary")
+        print(" --------------------")
+        print(
+            f" Collections with parents: "
+            f"{collections_with_parents:,}"
+        )
+        print(
+            f" Collections without parents: "
+            f"{collections_without_parents:,}"
+        )
+        print(
+            f" Multi-parent collections: "
+            f"{len(multi_parent):,}"
+        )
+
         # 4. Correlate with DB
         print(f"\n[4/5] Correlating with migration database...")
         direct_counts = load_direct_counts(args.db, set(collection_pids))
 
         children, roots = build_tree(set(collection_pids), parent_map)
+
+        cycles = detect_cycles(
+                set(collection_pids),
+                children,
+        )
+
+        if cycles:
+
+            cycle_file = (
+                args.output_dir /
+                "collection_cycles.csv"
+            )
+
+            args.output_dir.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+
+            with cycle_file.open(
+                "w",
+                newline="",
+                encoding="utf-8",
+            ) as fh:
+
+                writer = csv.writer(fh)
+
+                writer.writerow(
+                    [
+                        "cycle_path",
+                    ]
+                )
+
+                for cycle in cycles:
+                    writer.writerow(
+                        [
+                            " -> ".join(cycle)
+                        ]
+                    )
+
+            raise RuntimeError(
+                f"Detected {len(cycles)} collection hierarchy cycles(s)."
+                f"See {cycle_file}"
+            )
+
         subtree_counts  = compute_subtree_counts(roots, children, direct_counts)
         depth_map       = compute_depths(roots, children)
+
+        edge_count = sum(
+            len(v)
+            for v in children.values()
+        )
+
+        largest_pid = max(
+            subtree_counts,
+            key=subtree_counts.get,
+        )
+
+        print()
+        print(" Tree Statistics")
+        print(" ---------------")
+        print(
+            f" Collections: {len(collection_pids):,}"
+        )
+        print(
+            f" Roots: {len(roots):,}"
+        )
+        print(
+            f" Edges: {edge_count:,}"
+        )
+        print(
+            f" Maximum depth: "
+            f"{max(depth_map.values()) if depth_map else 0}"
+        )
+        print()
+        print(
+            f" Largest subtree:"
+        )
+        print(
+            f"   {largest_pid}"
+        )
+        print(
+            f"   {subtree_counts[largest_pid]:,} objects"
+        )
 
         print(f"    Roots:                {len(roots):,}")
         print(f"    Max depth:            {max(depth_map.values()) if depth_map else 0}")
         print(f"    Total direct count:   {sum(direct_counts.values()):,}")
         print(f"    Root subtree totals:  {sum(subtree_counts.get(r, 0) for r in roots):,}")
+
+        print()
+        print(" Top Collections by Direct Count")
+        print(" ------------------------------")
+
+        for pid, count in sorted(
+            direct_counts.items(),
+            key=lambda x: x[1],
+            reverse=True,
+        )[:25]:
+
+            print(
+                f" {count:>8,}  {pid}"
+            )
 
         # 5. Render artifacts
         print(f"\n[5/5] Writing outputs to {args.output_dir}...")
