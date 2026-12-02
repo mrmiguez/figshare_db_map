@@ -86,6 +86,12 @@ def read_object_hierarchies(path):
             rows.append({
                 "pid": pid,
                 "hierarchy": row["collection_hierarchy"].strip(),
+                "direct_collection_pid": row.get(
+                    "direct_collection_pid", ""
+                ).strip(),
+                "constituent_of_pid": row.get(
+                    "constituent_of_pid", ""
+                ).strip(),
             })
 
     return rows
@@ -172,6 +178,63 @@ def print_preflight(assignments, excluded, review, unmapped):
     print(f"  unmapped objects:    {len(unmapped):,}")
 
 
+def write_unmapped_audit(
+    db_path,
+    object_hierarchies,
+    unmapped,
+):
+    audit_path = (
+        Path(db_path).parent /
+        "audits" /
+        "unmapped_group_assignments.csv"
+    )
+
+    audit_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    hierarchy_by_pid = {
+        row["pid"]: row
+        for row in object_hierarchies
+    }
+
+    with audit_path.open(
+        "w",
+        newline="",
+        encoding="utf-8",
+    ) as fh:
+
+        writer = csv.writer(fh)
+
+        writer.writerow([
+            "pid",
+            "direct_collection_pid",
+            "constituent_of_pid",
+            "collection_hierarchy",
+        ])
+
+        for pid in sorted(unmapped):
+            row_data = hierarchy_by_pid.get(
+                pid,
+                {
+                    "direct_collection_pid": "",
+                    "constituent_of_pid": "",
+                    "hierarchy": "",
+                },
+            )
+
+            writer.writerow([
+                pid,
+                row_data["direct_collection_pid"],
+                row_data["constituent_of_pid"],
+                row_data["hierarchy"],
+            ])
+
+    print()
+    print(f"Wrote: {audit_path}")
+
+
 def validate_preflight(db_pids, assignments, excluded, review, unmapped):
     accounted_for = set(assignments) | excluded | review | unmapped
 
@@ -185,6 +248,7 @@ def validate_preflight(db_pids, assignments, excluded, review, unmapped):
         )
 
     if unmapped:
+
         raise RuntimeError(
             f"{len(unmapped):,} objects have no mapped group_id; refusing to update DB"
         )
@@ -311,6 +375,14 @@ def update_database(db_path, mapping_path, hierarchy_path, dry_run=False):
         )
 
         print_preflight(assignments, excluded, review, unmapped)
+
+        if unmapped:
+            write_unmapped_audit(
+                db_path,
+                object_hierarchies,
+                unmapped,
+            )
+
         validate_preflight(db_pids, assignments, excluded, review, unmapped)
 
         expected_objects = len(db_pids) - len(excluded)
