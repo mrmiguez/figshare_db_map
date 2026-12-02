@@ -101,6 +101,7 @@ REQUIRED_SCRIPTS=(
     audit_source_hierarchy.py
     update_db_add_group_collection_ids.py
     dump_db_tables.py
+    update_db_extract_long_notes.py
 )
 
 for SCRIPT in "${REQUIRED_SCRIPTS[@]}"
@@ -148,7 +149,7 @@ echo
 # Rebuild database
 #
 
-echo "[1/16] Building migration database..."
+echo "[1/17] Building migration database..."
 
 if [[ "$S3_MODE" == "true" ]]; then
     python3 "$SCRIPT_DIR/main.py" \
@@ -174,7 +175,7 @@ fi
 #
 
 echo
-echo "[2/16] Applying embargo updates..."
+echo "[2/17] Applying embargo updates..."
 
 python3 "$SCRIPT_DIR/update_db_embargoes.py" \
     "$DB" \
@@ -189,7 +190,7 @@ python3 "$SCRIPT_DIR/update_db_embargoes.py" \
 #
 
 echo
-echo "[3/16] Auditing perpetual article embargoes..."
+echo "[3/17] Auditing perpetual article embargoes..."
 
 python3 "$SCRIPT_DIR/audit_perpetual_embargoes.py" \
     "$DB"
@@ -199,7 +200,7 @@ python3 "$SCRIPT_DIR/audit_perpetual_embargoes.py" \
 #
 
 echo
-echo "[4/16] Removing perpetual article embargoes..."
+echo "[4/17] Removing perpetual article embargoes..."
 
 python3 "$SCRIPT_DIR/update_db_remove_perpetual_embargoes.py" \
     "$DB"
@@ -209,7 +210,7 @@ python3 "$SCRIPT_DIR/update_db_remove_perpetual_embargoes.py" \
 #
 
 echo
-echo "[5/16] Applying SQL corrections..."
+echo "[5/17] Applying SQL corrections..."
 
 if [[ -d "$SCRIPT_DIR/sql" ]]; then
     for SQL in "$SCRIPT_DIR"/sql/*.sql
@@ -226,7 +227,7 @@ fi
 #
 
 echo
-echo "[6/16] Applying override spreadsheets..."
+echo "[6/17] Applying override spreadsheets..."
 
 if [[ -d "$UPDATES_DIR" ]]; then
     for CSV in "$UPDATES_DIR"/*.csv
@@ -246,7 +247,7 @@ fi
 #
 
 echo
-echo "[7/16] Auditing scholarly feed records..."
+echo "[7/17] Auditing scholarly feed records..."
 
 python3 "$SCRIPT_DIR/audit_feed_records.py" \
     "$DB"
@@ -256,7 +257,7 @@ python3 "$SCRIPT_DIR/audit_feed_records.py" \
 #
 
 echo
-echo "[8/16] Removing Web of Science and PubMed Central records..."
+echo "[8/17] Removing Web of Science and PubMed Central records..."
 
 python3 "$SCRIPT_DIR/update_db_remove_scholarly_feed_records.py" \
     "$DB"
@@ -276,7 +277,7 @@ python3 "$SCRIPT_DIR/update_db_remove_scholarly_feed_records.py" \
 #
 
 echo
-echo "[9/16] Deriving Fedora collection PID inventory..."
+echo "[9/17] Deriving Fedora collection PID inventory..."
 
 rm -f "$FEDORA_COLLECTION_PIDS"
 
@@ -424,7 +425,7 @@ fi
 #
 
 echo
-echo "[10/16] Auditing Fedora collection objects..."
+echo "[10/17] Auditing Fedora collection objects..."
 
 python3 "$SCRIPT_DIR/audit_structural_objects.py" \
     "$DB" \
@@ -435,7 +436,7 @@ python3 "$SCRIPT_DIR/audit_structural_objects.py" \
 #
 
 echo
-echo "[11/16] Removing Fedora collection objects..."
+echo "[11/17] Removing Fedora collection objects..."
 
 python3 "$SCRIPT_DIR/update_db_remove_structural_objects.py" \
     "$DB" \
@@ -455,7 +456,7 @@ python3 "$SCRIPT_DIR/update_db_remove_structural_objects.py" \
 #
 
 echo
-echo "[12/16] Resolving Fedora source hierarchy..."
+echo "[12/17] Resolving Fedora source hierarchy..."
 
 rm -f "$OBJECT_COLLECTION_HIERARCHY"
 
@@ -481,18 +482,34 @@ fi
 #
 
 echo
-echo "[13/16] Applying Figshare group and collection IDs..."
+echo "[13/17] Applying Figshare group and collection IDs..."
 
 python3 "$SCRIPT_DIR/update_db_add_group_collection_ids.py" \
     --mapping "$SOURCE_COLLECTION_MAPPING" \
     --hierarchy "$OBJECT_COLLECTION_HIERARCHY"
 
 #
+# Extract long notes before freezing the DB into CSVs.
+# Records whose notes exceed the threshold get:
+#   - original notes written to $RUN_DIR/long_notes/<pid>/notes.txt
+#   - objects.notes replaced with a short placeholder
+# so the delivery CSV carries the placeholder, not the full long note.
+#
+
+echo
+echo "[14/17] Extracting long notes..."
+
+python3 "$SCRIPT_DIR/extract_long_notes.py" \
+    --db      "$DB" \
+    --out-dir "$RUN_DIR/long_notes" \
+    --audit   "$AUDITS_DIR/long_notes_extraction.csv"
+
+#
 # Export tables
 #
 
 echo
-echo "[14/16] Exporting database tables..."
+echo "[15/17] Exporting database tables..."
 
 python3 "$SCRIPT_DIR/dump_db_tables.py" \
     "$DB"
@@ -518,7 +535,7 @@ done
 #
 
 echo
-echo "[15/16] Creating metadata packages..."
+echo "[16/17] Creating metadata packages..."
 
 ARCHIVE_DIR="$RUN_DIR/metadata_archive"
 FIGSHARE_DIR="$RUN_DIR/metadata_figshare"
@@ -553,6 +570,10 @@ fi
 
 if [[ -d "$RUN_DIR/audits" ]]; then
     cp -r "$RUN_DIR/audits" "$ARCHIVE_DIR/"
+fi
+
+if [[ -d "$RUN_DIR/long_notes" ]]; then
+    cp -r "$RUN_DIR/long_notes" "$ARCHIVE_DIR/"
 fi
 
 find "$RUN_DIR" \
@@ -622,7 +643,7 @@ cd "$RUN_DIR" && sha256sum metadata.zip  > metadata.zip.sha256
 #
 
 echo
-echo "[16/16] Database status..."
+echo "[17/17] Database status..."
 
 python3 "$SCRIPT_DIR/main.py" \
     --db "$DB" \
