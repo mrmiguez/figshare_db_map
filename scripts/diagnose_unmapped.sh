@@ -72,14 +72,18 @@ out_dir.mkdir(parents=True, exist_ok=True)
 def read_csv_dicts(path: Path) -> tuple[list[str], list[dict]]:
     """Read a CSV and return (headers, rows).  Anonymous columns get
     synthetic names of the form ``col_N`` (1-indexed) so downstream code
-    can refer to every field by name."""
-    with path.open(encoding="utf-8", newline="") as fh:
+    can refer to every field by name.
+
+    Uses utf-8-sig so a leading BOM (produced by some editors, notably
+    Excel on Windows) is stripped transparently.
+    """
+    with path.open(encoding="utf-8-sig", newline="") as fh:
         reader = csv.reader(fh)
         raw_headers = next(reader)
         headers: list[str] = []
         seen: Counter[str] = Counter()
         for idx, name in enumerate(raw_headers, 1):
-            clean = name.strip()
+            clean = name.strip().lstrip("\ufeff")
             if not clean:
                 clean = f"col_{idx}"
             seen[clean] += 1
