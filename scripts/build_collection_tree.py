@@ -69,8 +69,8 @@ MEMBER_OF_TAG = "{info:fedora/fedora-system:def/relations-external#}isMemberOfCo
 #----------------------------------------------------------------------------
 
 def detect_cycles(
-        collection_pids: set[str],
-        children: dict[str, list[str]],
+    collection_pids: set[str],
+    children: dict[str, list[str]],
 ) -> list[list[str]]:
 
     cycles: list[list[str]] = []
@@ -365,7 +365,7 @@ def compute_subtree_counts(
             total += visit(child)
         subtree[pid] = total
         
-        visiting.removing(pid)
+        visiting.remove(pid)
 
         return total
 
@@ -385,7 +385,7 @@ def compute_depths(
     children: dict[str, list[str]],
 ) -> dict[str, int]:
     depth: dict[str, int] = {}
-    visiting: set[tr] = set()
+    visiting: set[str] = set()
 
     def visit(pid: str, d: int) -> None:
       
@@ -544,7 +544,7 @@ def write_outputs(
         writer.writerow(
             [
                 "pid",
-                "parent count",
+                "parent_count",
                 "parent_pids",
             ]
         )
@@ -558,7 +558,7 @@ def write_outputs(
                 writer.writerow(
                     [
                         pid,
-                        len(parents)
+                        len(parents),
                         ";".join(parents),
                     ]
                 )
@@ -673,6 +673,17 @@ def main() -> int:
             if len(parents) > 1
         ]
 
+        if multi_parent:
+
+            print()
+            print(" Sample multi-parent collections:")
+
+            for pid in multi_parent[:10]:
+                print(
+                    f"   {pid}: "
+                    f"{'; '.join(parent_map[pid])}"
+                )
+
         print()
         print(" Relationship Summary")
         print(" --------------------")
@@ -734,7 +745,7 @@ def main() -> int:
                     )
 
             raise RuntimeError(
-                f"Detected {len(cycles)} collection hierarchy cycles(s)."
+                f"Detected {len(cycles)} collection hierarchy cycle(s). "
                 f"See {cycle_file}"
             )
 
