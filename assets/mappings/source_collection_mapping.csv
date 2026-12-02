@@ -1,4 +1,4 @@
-﻿collection_hierarchy,object_count,leaf_collection_pid,group_id,group_label,collection_id,collection_label,status,confidence,mapping_method,matched_source_component,notes
+collection_hierarchy,object_count,leaf_collection_pid,group_id,group_label,collection_id,collection_label,status,confidence,mapping_method,matched_source_component,notes
 ,244,,1,Florida State University ,,,MAPPED,LOW,SOURCE_HIERARCHY_GAP,,244 objects have no resolved collection hierarchy because their referenced parent lacks exported RELS-EXT; review from object-level hierarchy audit.
 fsu:research_repository,2,fsu:research_repository,1,Florida State University ,,,MAPPED,LOW,NO_PRIOR_DECISION,,No unambiguous prior workbook decision matched this resolved Fedora hierarchy.
 fsu:research_repository|fsu:College_of_Motion_Picture_Arts,2,fsu:College_of_Motion_Picture_Arts,226,College of Motion Picture Arts,,,MAPPED,LOW,NO_PRIOR_DECISION,,No unambiguous prior workbook decision matched this resolved Fedora hierarchy.
