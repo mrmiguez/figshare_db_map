@@ -499,7 +499,7 @@ python3 "$SCRIPT_DIR/update_db_add_group_collection_ids.py" \
 echo
 echo "[14/17] Extracting long notes..."
 
-python3 "$SCRIPT_DIR/extract_long_notes.py" \
+python3 "$SCRIPT_DIR/update_db_extract_long_notes.py" \
     --db      "$DB" \
     --out-dir "$RUN_DIR/long_notes" \
     --audit   "$AUDITS_DIR/long_notes_extraction.csv"
