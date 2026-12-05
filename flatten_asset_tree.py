@@ -49,7 +49,26 @@ def parse_args():
         help="Write flattened assets to local filesystem"
     )
 
+    parser.add_argument(
+        "--prefix",
+        default=os.environ.get("PREFIX", ""),
+        help=(
+            "Restrict processing to an S3 prefix "
+            "(default: PREFIX environment variable)"
+        )
+    )
+
     return parser.parse_args()
+
+
+def iter_objects(bucket, prefix):
+
+    if prefix:
+        print(f"Scanning prefix: s3://{SRCBUCK}/{prefix}/")
+        yield from bucket.objects.filter(Prefix=prefix)
+    else:
+        print(f"Scanning full bucket: s3://{SRCBUCK}/")
+        yield from bucket.objects.all()
 
 
 def main():
@@ -61,9 +80,13 @@ def main():
 
     local_mode = bool(args.local_root)
 
+    source_display = f"s3://{SRCBUCK}"
+    if args.prefix:
+        source_display += f"/{args.prefix}"
+
     if local_mode:
 
-        print(f"SOURCE: s3://{SRCBUCK}")
+        print(f"SOURCE: {source_display}")
         print(f"TARGET: {args.local_root}")
 
     else:
@@ -75,7 +98,7 @@ def main():
 
         tgt_bucket = s3.Bucket(TGTBUCK)
 
-        print(f"SOURCE: s3://{SRCBUCK}")
+        print(f"SOURCE: {source_display}")
         print(f"TARGET: s3://{TGTBUCK}")
 
     if not args.execute:
@@ -85,8 +108,9 @@ def main():
 
     standard_asset_count = 0
     model_asset_count = 0
+    matched_objects = 0
 
-    for obj in src_bucket.objects.all():
+    for obj in iter_objects(src_bucket, args.prefix):
 
         key = obj.key
         filename = os.path.basename(key)
@@ -95,6 +119,8 @@ def main():
 
         if not match:
             continue
+
+        matched_objects += 1
 
         child_pid = match.group(1)
 
@@ -121,10 +147,11 @@ def main():
         #
         # Example:
         #
-        #     fsu_1026283_MF0.bin
-        #     fsu_1026283_MF1.jpg
-        #     fsu_1026283_DSMAP.json
+        # fsu_1026283_MF0.bin
+        # fsu_1026283_MF1.jpg
+        # fsu_1026283_DSMAP.json
         #
+
         if is_model_asset:
 
             destination_filename = filename
@@ -134,13 +161,13 @@ def main():
             #
             # Existing behavior:
             #
-            #     fsu_123456_OBJ.pdf
-            #         ->
-            #     fsu_123456.pdf
+            # fsu_123456_OBJ.pdf
+            # ->
+            # fsu_123456.pdf
             #
-            #     fsu_123456_OBJ.mov
-            #         ->
-            #     fsu_123456.mov
+            # fsu_123456_OBJ.mov
+            # ->
+            # fsu_123456.mov
             #
 
             destination_filename = (
@@ -157,7 +184,7 @@ def main():
 
             print(
                 f"s3://{SRCBUCK}/{key}\n"
-                f"    -> {destination_path}\n"
+                f" -> {destination_path}\n"
             )
 
             if args.execute:
@@ -181,7 +208,7 @@ def main():
 
             print(
                 f"s3://{SRCBUCK}/{key}\n"
-                f"    -> "
+                f" -> "
                 f"s3://{TGTBUCK}/"
                 f"{destination_key}\n"
             )
@@ -215,9 +242,10 @@ def main():
     print()
     print("TRANSFER SUMMARY")
     print("----------------")
-    print(f"Standard assets:     {standard_asset_count:,}")
-    print(f"MF0/MF1/DSMAP:       {model_asset_count:,}")
-    print(f"Total assets:        {count:,}")
+    print(f"Matched assets: {matched_objects:,}")
+    print(f"Standard assets: {standard_asset_count:,}")
+    print(f"MF0/MF1/DSMAP: {model_asset_count:,}")
+    print(f"Total assets: {count:,}")
 
     if not args.execute:
 

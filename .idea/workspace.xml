@@ -3,7 +3,6 @@
   <component name="ChangeListManager">
     <list default="true" id="47fb53be-496e-4a8e-9a84-ce75756a4d50" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/process_metadata.sh" beforeDir="false" afterPath="$PROJECT_DIR$/process_metadata.sh" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -445,15 +444,7 @@
       <workItem from="1792498418983" duration="16433000" />
       <workItem from="1793018647032" duration="7355000" />
       <workItem from="1795015370120" duration="44000" />
-      <workItem from="1796173561705" duration="14973000" />
-    </task>
-    <task id="LOCAL-00057" summary="cleaning up i/o">
-      <option name="closed" value="true" />
-      <created>1788285829075</created>
-      <option name="number" value="00057" />
-      <option name="presentableId" value="LOCAL-00057" />
-      <option name="project" value="LOCAL" />
-      <updated>1788285829076</updated>
+      <workItem from="1796173561705" duration="24130000" />
     </task>
     <task id="LOCAL-00058" summary="forgot to uncomment something important">
       <option name="closed" value="true" />
@@ -839,7 +830,15 @@
       <option name="project" value="LOCAL" />
       <updated>1796243149668</updated>
     </task>
-    <option name="localTasksCounter" value="106" />
+    <task id="LOCAL-00106" summary="command typo in process_metadata.sh step 14">
+      <option name="closed" value="true" />
+      <created>1796262554509</created>
+      <option name="number" value="00106" />
+      <option name="presentableId" value="LOCAL-00106" />
+      <option name="project" value="LOCAL" />
+      <updated>1796262554509</updated>
+    </task>
+    <option name="localTasksCounter" value="107" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -865,7 +864,6 @@
   </component>
   <component name="VcsManagerConfiguration">
     <option name="CLEAR_INITIAL_COMMIT_MESSAGE" value="true" />
-    <MESSAGE value="adding bulk-mode to audit_source_hierarchy.py" />
     <MESSAGE value="auditing more Fedora relationships" />
     <MESSAGE value="initial groups/collection mapping update script" />
     <MESSAGE value="rename update_group_collection_ids.py to match other update_db* scripts" />
@@ -890,7 +888,8 @@
     <MESSAGE value="instrumenting update_db_add_group_collection_ids.py to collect unmapped collection data" />
     <MESSAGE value="data alignment updates" />
     <MESSAGE value="trimming and storing notes over 10K characters" />
-    <option name="LAST_COMMIT_MESSAGE" value="trimming and storing notes over 10K characters" />
+    <MESSAGE value="command typo in process_metadata.sh step 14" />
+    <option name="LAST_COMMIT_MESSAGE" value="command typo in process_metadata.sh step 14" />
   </component>
   <component name="com.intellij.coverage.CoverageDataManagerImpl">
     <SUITE FILE_PATH="coverage/figshare_db_map$scratch_1.coverage" NAME="scratch_1 Coverage Results" MODIFIED="1784036775941" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$APPLICATION_CONFIG_DIR$/scratches" />
