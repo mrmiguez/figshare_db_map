@@ -18,6 +18,7 @@ echo "FIGSHARE ASSET PACKAGING"
 echo "=========================================================="
 echo "Repository : $SCRIPT_DIR"
 echo "Source     : $SRCBUCK"
+echo "Prefix     : $PREFIX"
 echo "Run dir    : $RUN_DIR"
 echo "Files Dir  : $FILES_DIR"
 echo "Output ZIP : $FILES_ZIP"
@@ -34,6 +35,7 @@ echo "[2/4] Building flattened asset tree..."
 
 python3 "$SCRIPT_DIR/flatten_asset_tree.py" \
     --execute \
+    --prefix "$PREFIX" \
     --local-root "$FILES_DIR"
 
 echo
